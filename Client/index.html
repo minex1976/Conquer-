@@ -40,24 +40,26 @@
         <div class="players" id="players"></div>
         <div class="center-piles">
           <div class="pile"><div id="drawPile" class="pile-card back">WINZO</div><span>Draw pile</span><b id="deckCount">0</b></div>
-          <div class="pile"><div id="discardTop" class="pile-card empty">—</div><span>Discard pile</span><b id="discardCount">0</b></div>
+          <div class="pile"><div id="discardTop" class="pile-card empty">—</div><span>Discard pile</span><b id="discardCount">0</b><button id="takeDiscardBtn" class="tiny">Take discard</button></div>
         </div>
         <div class="table-hint" id="tableHint">Waiting for another player to join.</div>
       </div>
       <div class="controls">
-        <button id="drawBtn">Draw card</button><button id="discardBtn" class="secondary" disabled>Discard selected</button>
+        <button id="drawBtn">Draw from stock</button><button id="meldBtn" class="secondary" disabled>Meld selected</button><button id="layoffBtn" class="secondary" disabled>Add selected to meld</button><button id="discardBtn" class="secondary" disabled>Discard selected</button>
         <button id="startBtn" class="outline">Start game (host)</button>
       </div>
       <section class="hand-panel">
         <div class="hand-title"><h2>Your cards</h2><span id="handCount">0 cards</span></div>
-        <p class="hand-help">Drag cards to rearrange them, or select a card and use the arrows.</p>
-        <div class="hand-tools"><button id="moveLeftBtn" class="outline move-card" disabled aria-label="Move selected card left">← Move left</button><button id="moveRightBtn" class="outline move-card" disabled aria-label="Move selected card right">Move right →</button></div>
+        <p class="hand-help">Your cards are shown together. Drag or swipe a card to rearrange it. Tap cards to select a meld. For a new-meld Joker swap, select the replacement card first, then at least two cards for the new meld.</p>
+        <div class="hand-tools"><label for="meldTarget">Table meld</label><select id="meldTarget"><option value="">Choose a meld</option></select><label for="swapSource">Replace Joker in</label><select id="swapSource"><option value="">Source meld</option></select><label for="swapTarget">Use Joker in</label><select id="swapTarget"><option value="">Destination meld</option><option value="new">Create new meld</option></select><button id="swapJokerBtn" class="outline" disabled>Swap Joker</button></div>
         <div id="hand" class="hand"></div>
+        <div id="meldHint" class="meld-hint"></div>
       </section>
+      <section class="table-melds"><h2>Played melds</h2><div id="tableMelds" class="meld-list"></div></section>
       <p id="gameMessage" class="message"></p>
       <button id="backBtn" class="outline back-button">Back to lobby</button>
     </section>
   </main>
-  <footer>WINZO CONQUER · Prototype 0.2 · Free-play only</footer>
+  <footer>WINZO CONQUER · 41-Point Edition · Free-play only</footer>
   <script src="app.js"></script>
 </body></html>
