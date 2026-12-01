@@ -64,6 +64,24 @@ function updateMeldActionButtons(){
 }
 ["meldTarget","swapSource","swapTarget"].forEach(id=>$(id).addEventListener("change",updateMeldActionButtons));
 function cardName(c){return c.rank==="JOKER"?"JOKER":`${c.rank}${c.suit}`;}
+function cardFaceMarkup(c){
+ const suit=c.rank==="JOKER"?"★":c.suit;
+ const rank=String(c.rank);
+ if(rank==="JOKER")return `<span class="corner joker-corner">★<br>JOKER</span><span class="face-art joker-art">★</span><span class="corner bottom-corner">★<br>JOKER</span>`;
+ const coords={
+  "A":[[50,50]],"2":[[50,22],[50,78]],"3":[[50,22],[50,50],[50,78]],
+  "4":[[28,24],[72,24],[28,76],[72,76]],
+  "5":[[28,24],[72,24],[50,50],[28,76],[72,76]],
+  "6":[[28,22],[72,22],[28,50],[72,50],[28,78],[72,78]],
+  "7":[[28,18],[72,18],[28,42],[72,42],[50,50],[28,78],[72,78]],
+  "8":[[28,18],[72,18],[28,42],[72,42],[28,58],[72,58],[28,82],[72,82]],
+  "9":[[28,18],[50,18],[72,18],[28,50],[50,50],[72,50],[28,82],[50,82],[72,82]],
+  "10":[[28,15],[72,15],[28,32],[72,32],[28,50],[72,50],[28,68],[72,68],[28,85],[72,85]]
+ };
+ const isRed=["♥","♦"].includes(c.suit);
+ if(coords[rank])return `<span class="corner">${rank}<br>${suit}</span><span class="pip-field">${coords[rank].map(([x,y])=>`<i class="pip" style="left:${x}%;top:${y}%">${suit}</i>`).join("")}</span><span class="corner bottom-corner">${rank}<br>${suit}</span>`;
+ return `<span class="corner">${rank}<br>${suit}</span><span class="face-art">${rank}<small>${suit}</small></span><span class="corner bottom-corner">${rank}<br>${suit}</span>`;
+}
 function reorderCard(fromId,toId,after){
  if(!fromId||!toId||fromId===toId)return;
  const from=handOrder.indexOf(fromId);if(from<0)return;
@@ -89,10 +107,10 @@ function render(){
  $("turnLabel").textContent=state.started?(myTurn?"Your turn":`Waiting for ${current?.name||"player"}`):`${state.players.length}/5 players joined`;
  $("startBtn").disabled=!state.isHost||state.started||state.players.length<2||state.players.length>5;
  $("startBtn").textContent=state.players.length<2?"Need 2 players to start":"Start game (host)";
- $("drawBtn").disabled=!myTurn||state.hasDrawn;$("takeDiscardBtn").disabled=!myTurn||state.hasDrawn||!state.discardTop;
+ $("drawBtn").disabled=!myTurn||state.hasDrawn||state.mustDiscardFirst;$("takeDiscardBtn").disabled=!myTurn||state.hasDrawn||state.mustDiscardFirst||!state.discardTop;
  $("meldBtn").disabled=!myTurn||!state.hasDrawn||selected.size<3;
- $("discardBtn").disabled=!myTurn||!state.hasDrawn||selected.size!==1;
- $("tableHint").textContent=state.started?"Draw one card, make melds or add to table melds, then discard one card.":(state.players.length<2?"Waiting for at least one more player.":"The host can start the game now.");
+ $("discardBtn").disabled=!myTurn||(!state.hasDrawn&&!state.mustDiscardFirst)||selected.size!==1;
+ $("tableHint").textContent=state.started?(state.mustDiscardFirst?"Starting player: discard one of your 14 cards first. The next player draws first.":"Draw one card, play any melds, then discard one separate card.") :(state.players.length<2?"Waiting for at least one more player.":"The host can start the game now.");
  const count=state.players.length,mySeat=Math.max(0,state.players.findIndex(p=>p.id===myId));
  $("players").innerHTML=state.players.map((p,i)=>{const off=(i-mySeat+count)%count,angle=Math.PI/2+off*2*Math.PI/count,x=50+39*Math.cos(angle),y=50+37*Math.sin(angle);
   return `<div class="player ${p.id===state.currentPlayerId&&state.started?"active":""}" style="left:${x}%;top:${y}%">${escapeHtml(p.name)}${p.id===myId?" (You)":""}<small>${p.isBot?"Computer":"Human"} · ${p.cardCount} cards · ${p.hasOpened?"Opened":"Not opened"}</small></div>`;
@@ -100,8 +118,11 @@ function render(){
  const top=state.discardTop;$("discardTop").className="pile-card "+(top?"face":"empty");$("discardTop").innerHTML=top?`<span class="${["♥","♦"].includes(top.suit)?"red":""}">${cardName(top)}</span>`:"—";
  if(top&&top.id!==lastDiscardTopId){$("discardTop").classList.remove("discard-arrived");void $("discardTop").offsetWidth;$("discardTop").classList.add("discard-arrived");lastDiscardTopId=top.id;}
  const hand=$("hand"),live=new Set(state.hand.map(c=>c.id));handOrder=handOrder.filter(id=>live.has(id));for(const c of state.hand)if(!handOrder.includes(c.id))handOrder.push(c.id);
- const options=state.meldOptions||[],validIds=new Set(options.flatMap(o=>o.cardIds));
- const cardWidth=window.matchMedia("(max-width:600px)").matches?50:54;
+ const options=state.meldOptions||[];
+ const selectedMelds=options.filter(o=>o.cardIds.every(id=>selected.has(id)));
+ const drawCompleted=options.filter(o=>state.lastDrawnCardId&&o.cardIds.includes(state.lastDrawnCardId));
+ const validIds=new Set([...selectedMelds.flatMap(o=>o.cardIds),...drawCompleted.flatMap(o=>o.cardIds)]);
+ const cardWidth=window.matchMedia("(max-width:600px)").matches?64:76;
  const step=state.hand.length>1?Math.min(cardWidth/2,Math.max(10,(hand.clientWidth-cardWidth)/(state.hand.length-1))):cardWidth;
  hand.style.setProperty("--card-overlap",`${cardWidth-step}px`);
  hand.innerHTML="";
@@ -110,15 +131,16 @@ function render(){
   el.dataset.cardId=c.id;
   const fanAngle=handOrder.length>1?((index/(handOrder.length-1))-.5)*20:0;
   el.style.setProperty("--fan-angle",`${fanAngle}deg`);
-  el.innerHTML=`<span class="corner">${c.rank==="JOKER"?"★":c.rank}<br>${c.rank==="JOKER"?"★":c.suit}</span><span class="suit">${c.rank==="JOKER"?"★":c.suit}</span>`;
+  el.innerHTML=cardFaceMarkup(c);
   el.onclick=()=>{if(suppressNextClick){suppressNextClick=false;return;}if(selected.has(c.id))selected.delete(c.id);else selected.add(c.id);render();};
-  el.addEventListener("pointerdown",e=>{if(e.pointerType==="mouse"&&e.button!==0)return;pointerDrag={id:c.id,x:e.clientX,y:e.clientY,moved:false};el.setPointerCapture?.(e.pointerId);});
-  el.addEventListener("pointermove",e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;if(Math.abs(e.clientX-pointerDrag.x)+Math.abs(e.clientY-pointerDrag.y)>8)pointerDrag.moved=true;});
-  el.addEventListener("pointerup",e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const moved=pointerDrag.moved;pointerDrag=null;if(!moved)return;suppressNextClick=true;const target=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-card-id]");if(target&&target.dataset.cardId!==c.id){const r=target.getBoundingClientRect();reorderCard(c.id,target.dataset.cardId,e.clientX>r.left+r.width/2);}else render();setTimeout(()=>{suppressNextClick=false;},80);});
+  el.addEventListener("pointerdown",e=>{if(e.pointerType==="mouse"&&e.button!==0)return;pointerDrag={id:c.id,x:e.clientX,y:e.clientY,moved:false,pointerId:e.pointerId};el.classList.add("dragging");el.setPointerCapture?.(e.pointerId);});
+  el.addEventListener("pointermove",e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const dx=e.clientX-pointerDrag.x,dy=e.clientY-pointerDrag.y;if(Math.abs(dx)+Math.abs(dy)>7)pointerDrag.moved=true;if(pointerDrag.moved){el.style.transform=`translate(${dx}px,${dy-12}px) scale(1.06) rotate(0deg)`;el.style.zIndex="30";}});
+  const finishDrag=e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const moved=pointerDrag.moved;pointerDrag=null;el.classList.remove("dragging");if(!moved){el.style.transform="";el.style.zIndex="";return;}suppressNextClick=true;const target=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-card-id]");el.style.transform="";el.style.zIndex="";if(target&&target.dataset.cardId!==c.id){const r=target.getBoundingClientRect();reorderCard(c.id,target.dataset.cardId,e.clientX>r.left+r.width/2);}else render();setTimeout(()=>{suppressNextClick=false;},120);};
+  el.addEventListener("pointerup",finishDrag);el.addEventListener("pointercancel",finishDrag);
   hand.appendChild(el);
  });
  $("handCount").textContent=`${state.hand.length} cards`;
- $("meldHint").textContent=options.length?`${options.length} valid meld combination${options.length===1?"":"s"} detected. Highlighted cards can form melds.`:"No valid 3-card meld currently detected.";
+ $("meldHint").textContent=selectedMelds.length?"Valid meld selected. Press “Meld selected” to place it on the shared table.":drawCompleted.length?"A newly drawn card completed a possible meld. Select the highlighted cards to play it.":"Select and arrange cards to check for a valid meld. Cards are highlighted only for a completed selection or a meld completed by your draw.";
  $("tableMelds").innerHTML=state.melds.length?state.melds.map(m=>`<div class="meld-group"><small>${escapeHtml(m.ownerName)} · ${m.kind}</small><div>${m.cards.map(c=>`<span class="mini-card ${["♥","♦"].includes(c.suit)?"red":""}">${cardName(c)}${c.wildAs?` (${c.wildAs.rank}${c.wildAs.suit})`:""}</span>`).join("")}</div></div>`).join(""):"<span class='small'>No melds have been played yet.</span>";
  const opts=state.melds.map(m=>`<option value="${m.id}">${escapeHtml(m.ownerName)} · ${m.kind} (${m.cards.length} cards)</option>`).join("");
  for(const id of ["meldTarget","swapSource","swapTarget"]){const el=$(id),old=el.value,placeholder=id==="meldTarget"?"Choose a meld":id==="swapSource"?"Source meld":"Destination meld";el.innerHTML=`<option value="">${placeholder}</option>`+opts+(id==="swapTarget"?"<option value=\"new\">Create new meld</option>":"");if(state.melds.some(m=>m.id===old)||id==="swapTarget"&&old==="new")el.value=old;}
