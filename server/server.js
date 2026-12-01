@@ -6,7 +6,7 @@ const path=require("path");
 
 const app=express(), server=http.createServer(app), wss=new WebSocket.Server({server});
 const PORT=process.env.PORT||3000;
-app.use(express.static(path.join(__dirname,"../Client")));
+app.use(express.static(path.join(__dirname,"../client")));
 app.get("/health",(req,res)=>res.json({ok:true,service:"winzo-conquer",mode:"free-play"}));
 
 const rooms=new Map(), SUITS=["♠","♥","♦","♣"], RANKS=["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
@@ -101,7 +101,7 @@ function publicState(room,playerId){
   const p=room.players.find(x=>x.id===playerId);
   return {code:room.code,started:room.started,isHost:room.hostId===playerId,currentPlayerId:room.currentPlayerId,
     deckCount:room.deck.length,discardCount:room.discard.length,discardTop:room.discard.at(-1)||null,
-    hasDrawn:!!p?.hasDrawn,hasOpened:!!p?.hasOpened,hand:p?p.hand:[],
+    hasDrawn:!!p?.hasDrawn,mustDiscardFirst:!!p?.mustDiscardFirst,lastDrawnCardId:p?.lastDrawnCardId||null,hasOpened:!!p?.hasOpened,hand:p?p.hand:[],
     melds:room.melds.map(m=>({id:m.id,ownerName:m.ownerName,kind:m.kind,cards:m.cards})),
     meldOptions:p?handMeldOptions(p.hand):[],
     players:room.players.map(x=>({id:x.id,name:x.name,cardCount:x.hand.length,isBot:!!x.isBot,hasOpened:!!x.hasOpened}))};
@@ -110,9 +110,10 @@ function broadcast(room){for(const p of room.players)if(p.ws)send(p.ws,{type:"st
 function newCode(){let c;do{c=crypto.randomBytes(3).toString("hex").toUpperCase();}while(rooms.has(c));return c;}
 function current(room){return room.players.find(p=>p.id===room.currentPlayerId);}
 function nextTurn(room){
+  const previous=current(room);if(previous)previous.lastDrawnCardId=null;
   const i=room.players.findIndex(p=>p.id===room.currentPlayerId);
   room.currentPlayerId=room.players[(i+1)%room.players.length].id;
-  const p=current(room);if(p)p.hasDrawn=false;
+  const p=current(room);if(p){p.hasDrawn=false;p.lastDrawnCardId=null;}
   room.turnToken=(room.turnToken||0)+1;
 }
 function finishRound(room,winner,concealed=false){
@@ -124,11 +125,11 @@ function finishRound(room,winner,concealed=false){
 function dealAndStart(room){
   if(room.started||room.players.length<2||room.players.length>5)return false;
   room.deck=makeDeck();room.discard=[];room.melds=[];room.anyOpened=false;
-  for(const p of room.players){p.hand=[];p.hasDrawn=false;p.hasOpened=false;}
+  for(const p of room.players){p.hand=[];p.hasDrawn=false;p.mustDiscardFirst=false;p.lastDrawnCardId=null;p.hasOpened=false;}
   const starter=room.players[0];
   starter.hand.push(room.deck.pop());
   for(let n=0;n<13;n++)for(const p of room.players)p.hand.push(room.deck.pop());
-  room.discard.push(room.deck.pop());room.started=true;room.currentPlayerId=starter.id;room.turnToken++;
+  room.discard.push(room.deck.pop());room.started=true;room.currentPlayerId=starter.id;starter.mustDiscardFirst=true;room.turnToken++;
   broadcast(room);scheduleBotTurn(room);return true;
 }
 function recycleStock(room){
@@ -166,8 +167,13 @@ function scheduleBotTurn(room){
   const token=room.turnToken;
   setTimeout(()=>{
     if(!room.started||room.turnToken!==token||current(room)?.id!==bot.id)return;
+    if(bot.mustDiscardFirst){
+      const idx=bot.hand.reduce((best,c,i)=>baseValue(c.rank==="JOKER"?"10":c.rank)>baseValue(bot.hand[best].rank==="JOKER"?"10":bot.hand[best].rank)?i:best,0);
+      const [discarded]=bot.hand.splice(idx,1);room.discard.push(discarded);bot.mustDiscardFirst=false;
+      nextTurn(room);broadcast(room);scheduleBotTurn(room);return;
+    }
     if(!recycleStock(room)){nextTurn(room);broadcast(room);scheduleBotTurn(room);return;}
-    bot.hand.push(room.deck.pop());bot.hasDrawn=true;
+    const drawn=room.deck.pop();bot.hand.push(drawn);bot.lastDrawnCardId=drawn.id;bot.hasDrawn=true;
     // Basic opponent: play the highest-value valid meld once opened, then discard.
     if(bot.hasOpened){
       const options=handMeldOptions(bot.hand);
@@ -216,12 +222,13 @@ function handle(ws,msg){
   if(room.currentPlayerId!==p.id)return error(ws,"It is not your turn.");
   if(msg.type==="draw"){
     if(p.hasDrawn)return error(ws,"You have already drawn this turn.");
+    if(p.mustDiscardFirst)return error(ws,"Discard one of your original 14 cards before drawing.");
     const fromDiscard=!!msg.fromDiscard;
     if(fromDiscard){
       if(!room.discard.length)return error(ws,"The discard pile is empty.");
       const top=room.discard.at(-1);
       if(!p.hasOpened){
-        // A discard may be taken before opening only if it is included in an immediate 41+ opening.
+        // Before opening, the top discard must be used immediately in a complete 41+ opening.
         const candidate=Array.isArray(msg.openCardIds)?msg.openCardIds:[];
         if(!candidate.includes(top.id))return error(ws,"You may take the discard only when you immediately use it to open with 41+ points.");
         if(new Set(candidate).size!==candidate.length)return error(ws,"A card can only be used once.");
@@ -231,14 +238,17 @@ function handle(ws,msg){
         if(!groups)return error(ws,"The discard and selected cards must form complete valid melds.");
         const total=groups.reduce((sum,g)=>sum+g.ev.points,0);
         if(total<41)return error(ws,`Your opening melds total ${total} points. You need at least 41.`);
-        room.discard.pop();p.hand.push(top);p.hasDrawn=true;
+        if(cards.length>=p.hand.length+1)return error(ws,"Keep at least one card in your hand for the required discard.");
+        room.discard.pop();p.hand.push(top);p.hasDrawn=true;p.lastDrawnCardId=top.id;
         for(const g of groups){const used=takeFromHand(p,g.cards.map(c=>c.id));createMeld(room,p,used,g.ev);}
         p.hasOpened=true;room.anyOpened=true;
-        if(!p.hand.length){finishRound(room,p,true);return;}
         broadcast(room);return;
       }
-      p.hand.push(room.discard.pop());
-    }else{if(!recycleStock(room))return error(ws,"No cards remain in the stock.");p.hand.push(room.deck.pop());}
+      const drawn=room.discard.pop();p.hand.push(drawn);p.lastDrawnCardId=drawn.id;
+    }else{
+      if(!recycleStock(room))return error(ws,"No cards remain in the stock.");
+      const drawn=room.deck.pop();p.hand.push(drawn);p.lastDrawnCardId=drawn.id;
+    }
     p.hasDrawn=true;broadcast(room);return;
   }
   if(msg.type==="meld"){
@@ -253,14 +263,11 @@ function handle(ws,msg){
       prepared.push(result);total+=result.ev.points;
     }
     if(!p.hasOpened&&total<41)return error(ws,`Your opening melds total ${total} points. You need at least 41.`);
-    const wasOpened=p.hasOpened;
-    if(wasOpened&&allIds.length===p.hand.length)return error(ws,"Keep one card to make your final discard.");
-    const concealed=!wasOpened&&allIds.length===p.hand.length;
+    if(allIds.length>=p.hand.length)return error(ws,"Keep at least one card in your hand. You must discard one card separately at the end of your turn.");
     for(let i=0;i<groups.length;i++){
       const cards=takeFromHand(p,groups[i]);createMeld(room,p,cards,prepared[i].ev);
     }
     p.hasOpened=true;room.anyOpened=true;
-    if(!p.hand.length&&concealed){finishRound(room,p,true);return;}
     broadcast(room);return;
   }
   if(msg.type==="layoff"){
@@ -268,10 +275,10 @@ function handle(ws,msg){
     if(!p.hasOpened)return error(ws,"You must open with 41 points before adding to table melds.");
     const card=p.hand.find(c=>c.id===msg.cardId),meld=room.melds.find(m=>m.id===msg.meldId);
     if(!card||!meld)return error(ws,"Card or table meld not found.");
-    if(p.hand.length===1)return error(ws,"Keep one card to make your final discard.");
+    if(p.hand.length<=1)return error(ws,"Keep one card to make your final discard.");
     const updated=addToMeld(meld,card);if(!updated)return error(ws,"That card cannot extend this meld.");
     p.hand=p.hand.filter(c=>c.id!==card.id);meld.cards=updated.cards;meld.kind=updated.kind;
-    if(!p.hand.length){finishRound(room,p);return;}broadcast(room);return;
+    broadcast(room);return;
   }
   if(msg.type==="swapJoker"){
     if(!p.hasDrawn||!room.anyOpened)return error(ws,"You can swap a Joker after any player has opened, and only after drawing.");
@@ -306,9 +313,11 @@ function handle(ws,msg){
     broadcast(room);return;
   }
   if(msg.type==="discard"){
-    if(!p.hasDrawn)return error(ws,"Draw a card before discarding.");
+    if(!p.hasDrawn&&!p.mustDiscardFirst)return error(ws,"Draw a card before discarding.");
+    if(p.mustDiscardFirst&&p.hasDrawn)return error(ws,"The starting player must discard one of the original 14 cards before drawing.");
     const idx=p.hand.findIndex(c=>c.id===msg.cardId);if(idx<0)return error(ws,"That card is not in your hand.");
     const [card]=p.hand.splice(idx,1);room.discard.push(card);
+    p.mustDiscardFirst=false;
     if(!p.hand.length){finishRound(room,p);return;}
     nextTurn(room);broadcast(room);scheduleBotTurn(room);return;
   }
