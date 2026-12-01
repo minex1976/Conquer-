@@ -42,11 +42,8 @@
           <div class="pile"><div id="drawPile" class="pile-card back">WINZO</div><span>Draw pile</span><b id="deckCount">0</b></div>
           <div class="pile"><div id="discardTop" class="pile-card empty">—</div><span>Discard pile</span><b id="discardCount">0</b><button id="takeDiscardBtn" class="tiny">Take discard</button></div>
         </div>
+        <section class="table-melds" aria-label="Played melds"><h2>Played melds <span class="shared-note">visible to everyone</span></h2><div id="tableMelds" class="meld-list"></div></section>
         <div class="table-hint" id="tableHint">Waiting for another player to join.</div>
-      </div>
-      <div class="controls">
-        <button id="drawBtn">Draw from stock</button><button id="meldBtn" class="secondary" disabled>Meld selected</button><button id="layoffBtn" class="secondary" disabled>Add selected to meld</button><button id="discardBtn" class="secondary" disabled>Discard selected</button>
-        <button id="startBtn" class="outline">Start game (host)</button>
       </div>
       <section class="hand-panel">
         <div class="hand-title"><h2>Your cards</h2><span id="handCount">0 cards</span></div>
@@ -55,7 +52,10 @@
         <div id="hand" class="hand"></div>
         <div id="meldHint" class="meld-hint"></div>
       </section>
-      <section class="table-melds"><h2>Played melds</h2><div id="tableMelds" class="meld-list"></div></section>
+      <div class="controls">
+        <button id="drawBtn">Draw from stock</button><button id="meldBtn" class="secondary" disabled>Meld selected</button><button id="layoffBtn" class="secondary" disabled>Add selected to meld</button><button id="discardBtn" class="secondary" disabled>Discard selected</button>
+        <button id="startBtn" class="outline">Start game (host)</button>
+      </div>
       <p id="gameMessage" class="message"></p>
       <button id="backBtn" class="outline back-button">Back to lobby</button>
     </section>
