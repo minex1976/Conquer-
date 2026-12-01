@@ -237,3 +237,9 @@ body:has(#lobby:not([hidden])) footer{display:none}
  #lobby input,#lobby select{padding:7px}
  #lobby .row button{min-height:34px;padding:6px 9px}
 }
+
+/* Strictly separate the welcome screen from the active game screen.
+   Component display rules must never override the HTML hidden attribute. */
+[hidden] { display: none !important; }
+#lobby:not([hidden]) { display: flex; }
+#game:not([hidden]) { display: flex; }
