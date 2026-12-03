@@ -1,24 +1,33 @@
 const $=id=>document.getElementById(id);
 let ws,state=null,selected=new Set(),myId=null,roomCode=null,handOrder=[];
-let pointerDrag=null,suppressNextClick=false,pendingDrawFlight=false,lastDiscardTopId=null,knownHandIds=new Set();
+let pointerDrag=null,suppressNextClick=false,pendingDrawFlight=false,lastDiscardTopId=null,knownHandIds=new Set(),reconnectTimer=null;
+const SESSION_KEY="winzoConquerSession";
+let savedSession={};try{savedSession=JSON.parse(localStorage.getItem(SESSION_KEY)||"{}")||{};}catch{}
+if(savedSession.name)$("playerName").value=savedSession.name;
 const params=new URLSearchParams(location.search);
-if(params.get("room"))$("roomCode").value=params.get("room");
+if(params.get("room")){
+ $("roomCode").value=params.get("room");
+ const invitedCode=params.get("room").trim().toUpperCase();
+ if(savedSession.roomCode&&savedSession.roomCode!==invitedCode){savedSession.roomCode="";try{localStorage.setItem(SESSION_KEY,JSON.stringify(savedSession));}catch{}}
+}
+function saveSession(patch={}){savedSession={...savedSession,...patch};try{localStorage.setItem(SESSION_KEY,JSON.stringify(savedSession));}catch{}}
 function connect(){
  const proto=location.protocol==="https:"?"wss":"ws",host=location.hostname==="localhost"||location.hostname==="127.0.0.1"?"localhost:3000":location.host;
- ws=new WebSocket(`${proto}://${host}`);
- ws.onopen=()=>{$("connection").textContent="Connected";};
- ws.onclose=()=>{$("connection").textContent="Disconnected · refresh to reconnect";};
+ const query=savedSession.playerId?`?pid=${encodeURIComponent(savedSession.playerId)}`:"";
+ ws=new WebSocket(`${proto}://${host}${query}`);
+ ws.onopen=()=>{$("connection").textContent="Connected";if(savedSession.roomCode)send("resume",{code:savedSession.roomCode});};
+ ws.onclose=()=>{$("connection").textContent="Reconnecting…";clearTimeout(reconnectTimer);reconnectTimer=setTimeout(connect,1200);};
  ws.onerror=()=>{$("connection").textContent="Connection error";};
  ws.onmessage=e=>{const m=JSON.parse(e.data);
-  if(m.type==="welcome"){myId=m.playerId;return;}
+  if(m.type==="welcome"){myId=m.playerId;saveSession({playerId:myId});return;}
   if(m.type==="error"){$("lobbyMessage").textContent=m.message;$("gameMessage").textContent=m.message;return;}
   if(m.type==="roundEnd"){$("gameMessage").textContent=m.message;return;}
-  if(m.type==="state"){state=m.state;roomCode=state.code;render();}
+  if(m.type==="state"){state=m.state;roomCode=state.code;saveSession({roomCode:state.code,name:$("playerName").value.trim()});render();}
  };
 }
 function send(type,data={}){if(ws?.readyState===1)ws.send(JSON.stringify({type,...data}));}
 function playerName(){const name=$("playerName").value.trim();if(!name){$("lobbyMessage").textContent="Enter your player name first.";return null;}return name;}
-function enter(action,extra={}){const name=playerName();if(!name)return;$("lobbyMessage").textContent="";send(action,{name,code:$("roomCode").value.trim().toUpperCase(),...extra});}
+function enter(action,extra={}){const name=playerName();if(!name)return;$("lobbyMessage").textContent="";saveSession({name});if(action==="create"||action==="join")saveSession({roomCode:""});send(action,{name,code:$("roomCode").value.trim().toUpperCase(),...extra});}
 $("createBtn").onclick=()=>enter("create");$("joinBtn").onclick=()=>enter("join");
 $("computerBtn").onclick=()=>enter("create",{botCount:Number($("botCount").value)});
 $("startBtn").onclick=()=>send("start");
@@ -134,8 +143,13 @@ function render(){
   el.innerHTML=cardFaceMarkup(c);
   el.onclick=()=>{if(suppressNextClick){suppressNextClick=false;return;}if(selected.has(c.id))selected.delete(c.id);else selected.add(c.id);render();};
   el.addEventListener("pointerdown",e=>{if(e.pointerType==="mouse"&&e.button!==0)return;pointerDrag={id:c.id,x:e.clientX,y:e.clientY,moved:false,pointerId:e.pointerId};el.classList.add("dragging");el.setPointerCapture?.(e.pointerId);});
-  el.addEventListener("pointermove",e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const dx=e.clientX-pointerDrag.x,dy=e.clientY-pointerDrag.y;if(Math.abs(dx)+Math.abs(dy)>7)pointerDrag.moved=true;if(pointerDrag.moved){el.style.transform=`translate(${dx}px,${dy-12}px) scale(1.06) rotate(0deg)`;el.style.zIndex="30";}});
-  const finishDrag=e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const moved=pointerDrag.moved;pointerDrag=null;el.classList.remove("dragging");if(!moved){el.style.transform="";el.style.zIndex="";return;}suppressNextClick=true;const target=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-card-id]");el.style.transform="";el.style.zIndex="";if(target&&target.dataset.cardId!==c.id){const r=target.getBoundingClientRect();reorderCard(c.id,target.dataset.cardId,e.clientX>r.left+r.width/2);}else render();setTimeout(()=>{suppressNextClick=false;},120);};
+  el.addEventListener("pointermove",e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const dx=e.clientX-pointerDrag.x,dy=e.clientY-pointerDrag.y;if(Math.hypot(dx,dy)>4)pointerDrag.moved=true;if(pointerDrag.moved){el.style.transform=`translate(${dx}px,${dy-18}px) scale(1.12) rotate(0deg)`;el.style.zIndex="50";}});
+  const finishDrag=e=>{if(!pointerDrag||pointerDrag.id!==c.id)return;const moved=pointerDrag.moved;pointerDrag=null;el.classList.remove("dragging");el.style.transform="";el.style.zIndex="";if(!moved)return;suppressNextClick=true;
+   const others=[...$("hand").querySelectorAll("[data-card-id]")].filter(node=>node.dataset.cardId!==c.id);
+   let target=null,best=Infinity;for(const node of others){const r=node.getBoundingClientRect(),center=r.left+r.width/2,d=Math.abs(e.clientX-center);if(d<best){best=d;target=node;}}
+   if(target){const r=target.getBoundingClientRect();reorderCard(c.id,target.dataset.cardId,e.clientX>r.left+r.width/2);}else render();
+   setTimeout(()=>{suppressNextClick=false;},180);
+  };
   el.addEventListener("pointerup",finishDrag);el.addEventListener("pointercancel",finishDrag);
   hand.appendChild(el);
  });
