@@ -192,8 +192,16 @@ function scheduleBotTurn(room){
 }
 function handle(ws,msg){
   if(!msg||typeof msg!=="object")return error(ws,"Invalid request.");
+  if(msg.type==="resume"){
+    const code=String(msg.code||"").toUpperCase(),room=rooms.get(code);
+    if(!room)return error(ws,"Your previous room is no longer available. Create or join a room again.");
+    const p=room.players.find(x=>x.id===ws.playerId&&!x.isBot);
+    if(!p)return error(ws,"This player session is not registered in that room. Join the room again.");
+    if(p.ws&&p.ws!==ws){const old=p.ws;p.ws=null;try{old.close();}catch{}}
+    p.ws=ws;ws.roomCode=room.code;send(ws,{type:"resumed",code:room.code});broadcast(room);return;
+  }
   if(msg.type==="create"||msg.type==="join"){
-    const name=String(msg.name||"").trim().slice(0,18);if(!name)return error(ws,"Enter a player name.");
+    const name=String(msg.name||"").trim().slice(0,18);if(!name)return error(ws,"Enter your player name.");
     let room;
     if(msg.type==="create"){
       const code=newCode();room={code,hostId:ws.playerId,players:[],deck:[],discard:[],melds:[],started:false,currentPlayerId:null,turnToken:0};
@@ -323,9 +331,11 @@ function handle(ws,msg){
   }
   error(ws,"Unknown action.");
 }
-wss.on("connection",ws=>{
-  ws.playerId=crypto.randomUUID();send(ws,{type:"welcome",playerId:ws.playerId});
+wss.on("connection",(ws,req)=>{
+  let requestedId="";try{requestedId=new URL(req.url,"http://localhost").searchParams.get("pid")||"";}catch{}
+  ws.playerId=/^[a-f0-9-]{20,64}$/i.test(requestedId)?requestedId:crypto.randomUUID();
+  send(ws,{type:"welcome",playerId:ws.playerId});
   ws.on("message",raw=>{try{handle(ws,JSON.parse(raw.toString()));}catch(e){console.error(e);error(ws,"Server could not process that action.");}});
-  ws.on("close",()=>{const room=rooms.get(ws.roomCode);if(room){const p=room.players.find(x=>x.id===ws.playerId);if(p)p.ws=null;broadcast(room);}});
+  ws.on("close",()=>{const room=rooms.get(ws.roomCode);if(room){const p=room.players.find(x=>x.id===ws.playerId);if(p&&p.ws===ws)p.ws=null;broadcast(room);}});
 });
 server.listen(PORT,()=>console.log(`WINZO CONQUER server listening on ${PORT}`));
