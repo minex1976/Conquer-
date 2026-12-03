@@ -243,3 +243,7 @@ body:has(#lobby:not([hidden])) footer{display:none}
 [hidden] { display: none !important; }
 #lobby:not([hidden]) { display: flex; }
 #game:not([hidden]) { display: flex; }
+
+/* Easier card rearrangement feedback */
+.card.dragging{opacity:.96;filter:drop-shadow(0 10px 12px #000b);cursor:grabbing;z-index:50;}
+.hand{overscroll-behavior:contain;}
